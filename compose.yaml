@@ -4,10 +4,11 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}
       S3_ENDPOINT_URL: http://garage:3900
+      S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:3900}
       S3_REGION: ${S3_REGION:-garage}
       S3_BUCKET: ${S3_BUCKET:-beautyvids}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-local-access-key}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-local-secret-key-change-me}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
     ports:
       - "${APP_PORT:-8080}:8000"
     depends_on:
@@ -46,11 +47,16 @@ services:
     command: ["python", "/init-garage.py"]
     environment:
       GARAGE_ADMIN_TOKEN: local-admin-token-change-me
+      S3_BUCKET: ${S3_BUCKET:-beautyvids}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
     volumes:
       - ./init-garage.py:/init-garage.py:ro
     depends_on:
       garage:
         condition: service_started
+      # Garage must have its single-node layout before creating buckets/keys.
+      # This initializer also assigns and applies the layout itself.
     restart: "no"
 
 volumes:
