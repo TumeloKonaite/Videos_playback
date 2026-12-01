@@ -1,0 +1,58 @@
+services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}
+      S3_ENDPOINT_URL: http://garage:3900
+      S3_REGION: ${S3_REGION:-garage}
+      S3_BUCKET: ${S3_BUCKET:-beautyvids}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-local-access-key}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-local-secret-key-change-me}
+    ports:
+      - "${APP_PORT:-8080}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-beautyvids}
+      POSTGRES_USER: ${POSTGRES_USER:-beautyvids}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-db-password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  garage:
+    image: dxflrs/garage:v1.0.0
+    command: ["/garage", "server"]
+    volumes:
+      - garage_data:/var/lib/garage
+      - ./garage.toml:/etc/garage.toml:ro
+    ports:
+      - "3900:3900"
+
+  garage-init:
+    image: python:3.12-alpine
+    command: ["python", "/init-garage.py"]
+    environment:
+      GARAGE_ADMIN_TOKEN: local-admin-token-change-me
+    volumes:
+      - ./init-garage.py:/init-garage.py:ro
+    depends_on:
+      garage:
+        condition: service_started
+    restart: "no"
+
+volumes:
+  postgres_data:
+  garage_data:
