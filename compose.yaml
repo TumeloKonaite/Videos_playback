@@ -9,11 +9,40 @@ services:
       S3_BUCKET: ${S3_BUCKET:-beautyvids}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      S3_CREDENTIALS_FILE: /run/garage-credentials/credentials.json
       MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-524288000}
       PRESIGNED_URL_EXPIRES_SECONDS: ${PRESIGNED_URL_EXPIRES_SECONDS:-300}
       ALLOWED_VIDEO_CONTENT_TYPES: ${ALLOWED_VIDEO_CONTENT_TYPES:-video/mp4,video/quicktime,video/webm}
     ports:
       - "${APP_PORT:-8080}:8000"
+    volumes:
+      - garage_credentials:/run/garage-credentials:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+
+  transcoder:
+    build:
+      context: .
+      dockerfile: transcoder/docker/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}
+      S3_ENDPOINT_URL: http://garage:3900
+      S3_REGION: ${S3_REGION:-garage}
+      S3_BUCKET: ${S3_BUCKET:-beautyvids}
+      SOURCE_BUCKET: ${S3_BUCKET:-beautyvids}
+      OUTPUT_BUCKET: ${OUTPUT_BUCKET:-${S3_BUCKET:-beautyvids}}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      S3_CREDENTIALS_FILE: /run/garage-credentials/credentials.json
+      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-4}
+      FFMPEG_PRESET: ${FFMPEG_PRESET:-fast}
+    ports:
+      - "${TRANSCODER_PORT:-8001}:8001"
+    volumes:
+      - garage_credentials:/run/garage-credentials:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,8 +83,10 @@ services:
       S3_BUCKET: ${S3_BUCKET:-beautyvids}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      GARAGE_CREDENTIALS_DIR: /credentials
     volumes:
       - ./init-garage.py:/init-garage.py:ro
+      - garage_credentials:/credentials
     depends_on:
       garage:
         condition: service_started
@@ -66,3 +97,4 @@ services:
 volumes:
   postgres_data:
   garage_data:
+  garage_credentials:

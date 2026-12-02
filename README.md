@@ -69,15 +69,39 @@ alembic upgrade head
 
 The `video_uploads` table stores upload metadata and status only. Video bytes are uploaded directly to the private Garage bucket.
 
+## Standalone video transcoding service
+
+The `transcoder` is a separately runnable API and container. It reads uploaded records from the existing `video_uploads` table and updates dedicated processing columns; it does not add routes or code to the upload API. Its independent Alembic history uses `transcoder_alembic_version`, isolating its schema change from the backend migration chain. Before starting it against a database that already has the backend schema, apply its migration:
+
+```sh
+alembic -c transcoder/alembic.ini upgrade head
+```
+
+Compose builds the FFmpeg-enabled service at <http://localhost:8001>. Run `docker compose up --build` to start it with PostgreSQL and Garage. Invoke processing manually after an upload has completed:
+
+```sh
+curl -X POST http://localhost:8001/process/<upload_id>
+```
+
+A successful response includes `bucket`, `prefix`, and `master_key`; the playback object is `<bucket>/<master_key>`. The master playlist links to rendition playlists and segments within one immutable processing attempt. The database row moves through `processing`, `published`, or `failed`; the HLS location is populated only when output publication and the database commit succeed. Failed attempts clear the playback location and record an error.
+
+The source bucket defaults to `S3_BUCKET`; `OUTPUT_BUCKET` defaults to the same bucket. The service reads `DATABASE_URL`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`. Optional controls are `HLS_SEGMENT_SECONDS` (default `4`), `FFMPEG_PRESET` (default `fast`), and `FFMPEG_BINARY` (default `ffmpeg`). Renditions are configured in `transcoder/services/hls/transcode.py` as 480p, 720p, and 1080p.
+
+For local development without Compose, install `requirements-transcoder.txt`, install FFmpeg, apply the independent migration above, and start the API with:
+
+```sh
+uvicorn transcoder.app:app --host 0.0.0.0 --port 8001
+```
+
 ## Bucket and credentials
 
-The initializer uses Garage's admin API to create `S3_BUCKET` as a private bucket and import the configured access key and secret. The `beautyvids-development` key receives only `read` and `write` permission on that bucket, which lets the backend sign `PutObject` uploads and check them with `HeadObject`. Presigned URLs use `S3_PUBLIC_ENDPOINT_URL`, while backend S3 calls use the internal `S3_ENDPOINT_URL`.
+The initializer uses Garage's admin API to create `S3_BUCKET` as a private bucket and import the configured access key and secret. If Garage has already used that key ID, it creates a fresh local key and shares the selected credentials with the app and transcoder through a private Compose volume. The active key receives only `read` and `write` permission on the bucket, which lets the backend sign `PutObject` uploads and check them with `HeadObject`. Presigned URLs use `S3_PUBLIC_ENDPOINT_URL`, while S3 calls use the internal `S3_ENDPOINT_URL`.
 
 To create or reset the local bucket and credentials:
 
 1. Set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_PUBLIC_ENDPOINT_URL` in `.env`. Keep the public endpoint reachable from the browser (the default works on the same computer).
 2. Run `docker compose up --build`. The app waits for `garage-init` to complete before starting.
 
-To reinitialize from scratch, run `docker compose down -v` and then `docker compose up --build`. This deletes the local Garage objects and PostgreSQL data as well as the bucket/key state. If only the credentials need to change, choose a fresh `S3_ACCESS_KEY_ID` and secret and reset the Garage volume so the initializer can import them; the initializer refuses to silently replace an existing development key with a different ID.
+To reinitialize from scratch, run `docker compose down -v` and then `docker compose up --build`. This deletes the local Garage objects and PostgreSQL data as well as the bucket/key state. If the configured credentials differ from an existing Garage key, the initializer preserves that key and creates a separately named key for the configured access ID.
 
 Garage's admin API is intentionally not published to the host. The configured admin token and credentials are local development defaults; replace them before any non-local use.
