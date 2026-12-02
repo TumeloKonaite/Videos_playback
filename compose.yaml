@@ -12,6 +12,7 @@ services:
       S3_CREDENTIALS_FILE: /run/garage-credentials/credentials.json
       MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-524288000}
       PRESIGNED_URL_EXPIRES_SECONDS: ${PRESIGNED_URL_EXPIRES_SECONDS:-300}
+      PLAYBACK_URL_EXPIRES_SECONDS: ${PLAYBACK_URL_EXPIRES_SECONDS:-300}
       ALLOWED_VIDEO_CONTENT_TYPES: ${ALLOWED_VIDEO_CONTENT_TYPES:-video/mp4,video/quicktime,video/webm}
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://beautyvids:${RABBITMQ_PASSWORD:-dev-only-rabbit-password}@rabbitmq:5672/%2F}
       RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-video.uploads}

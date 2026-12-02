@@ -94,7 +94,7 @@ docker compose logs -f transcoder-worker
 
 On success, the worker logs `status: published` and the HLS `master_key`. The `video_uploads` row will show `processing_status = 'published'`. HLS output is stored in the configured Garage output bucket under `hls/<upload_id>/`. The master playlist key is `hls/<upload_id>/master.m3u8`.
 
-The output bucket is private by default. This backend does not currently provide a playback URL or public playback route; the key identifies the stored playlist for a downstream playback or delivery layer.
+The output bucket is private by default. `GET /videos/{upload_id}/playback` checks that the upload and HLS processing are complete, then returns a short-lived signed URL for a rewritten master playlist. The API signs every rendition playlist and segment URL in the HLS tree; the browser fetches media bytes directly from Garage. Rewritten playlists are stored as private per-request objects in the HLS prefix. Their URLs and every media URL expire after `PLAYBACK_URL_EXPIRES_SECONDS` (300 seconds by default); request a fresh playback URL after expiry. The playback route currently has no authentication or ownership check, as requested, so anyone who knows an upload ID can mint a temporary playback URL. Keep this API private until authentication is added. The bucket itself remains private.
 
 ## Verify each stage
 
@@ -124,6 +124,18 @@ A populated `sent_at` means RabbitMQ confirmed delivery. In the management UI, o
 - `POST /uploads/{upload_id}/complete` — verify the stored object, mark it uploaded, and create its outbox event.
 
 Completion requests are safe to repeat: an already uploaded record does not create another event. Typical errors include `415` for unsupported media type, `413` for a file over the configured limit, `409` when the object is missing or its metadata does not match, and `503` when a dependency is unavailable.
+
+### Playback API
+
+- `GET /videos/{upload_id}/playback` — returns `{ "upload_id", "url", "expires_in", "content_type" }` for a completed video. Returns `404` when the video does not exist, `409` while upload/transcoding is incomplete or failed, and `503` if Garage cannot serve or sign the playlist. This route is unauthenticated for now; knowing an upload ID grants temporary playback access.
+
+To verify playback locally, use the upload steps above and wait until `processing_status` is `published`. Then request a playback URL:
+
+```sh
+curl -s "http://localhost:8080/videos/<upload_id>/playback"
+```
+
+Open the returned `url` in an HLS-capable player such as VLC, or use it as the HLS source in a browser player. Seek to a later point to confirm segment access works. The master playlist URL, rewritten rendition playlist URLs, and segment URLs are all signed separately against the browser-facing Garage endpoint. They expire after the configured lifetime; verify expiry by waiting past it and confirming a Garage request receives an authorization error, then request a fresh playback response. The API uses the internal Garage endpoint for object operations and `S3_PUBLIC_ENDPOINT_URL` only to produce browser-reachable signed URLs.
 
 ### Transcoder API
 
@@ -163,6 +175,7 @@ Compose reads optional overrides from `.env` in the repository root. `.env` is i
 | `MAX_UPLOAD_SIZE_BYTES` | `524288000` | Maximum upload size (500 MiB) |
 | `ALLOWED_VIDEO_CONTENT_TYPES` | `video/mp4,video/quicktime,video/webm` | Comma-separated upload types |
 | `PRESIGNED_URL_EXPIRES_SECONDS` | `300` | Presigned PUT URL lifetime |
+| `PLAYBACK_URL_EXPIRES_SECONDS` | `300` | Lifetime for signed playback playlist and segment URLs |
 | `RABBITMQ_URL` | derived by Compose | AMQP connection URL used by the publisher and worker |
 | `RABBITMQ_PASSWORD` | `dev-only-rabbit-password` | Local RabbitMQ password |
 | `RABBITMQ_QUEUE` | `video.uploads` | Durable upload-event queue name |

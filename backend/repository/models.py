@@ -27,6 +27,10 @@ class Upload(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
     uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    processing_status: Mapped[str] = mapped_column(String(20), nullable=False, default="not_started")
+    hls_bucket: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    hls_prefix: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    hls_master_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
 class UploadOutboxEvent(Base):
