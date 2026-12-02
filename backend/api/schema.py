@@ -20,3 +20,10 @@ class UploadStatusResponse(BaseModel):
     upload_id: str
     status: str
     uploaded_at: str | None = None
+
+
+class PlaybackResponse(BaseModel):
+    upload_id: str
+    url: str
+    expires_in: int
+    content_type: str = "application/vnd.apple.mpegurl"

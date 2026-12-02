@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
-from backend.api.schema import UploadRequest, UploadResponse, UploadStatusResponse
+from backend.api.schema import PlaybackResponse, UploadRequest, UploadResponse, UploadStatusResponse
+from backend.services.playback.playback import create_playback_url
 from backend.services.video_upload.upload import complete_video_upload, request_video_upload
 
 router = APIRouter()
@@ -14,3 +15,8 @@ def create_upload(request: UploadRequest) -> UploadResponse:
 @router.post("/uploads/{upload_id}/complete", response_model=UploadStatusResponse)
 def complete_upload(upload_id: str) -> UploadStatusResponse:
     return complete_video_upload(upload_id)
+
+
+@router.get("/videos/{upload_id}/playback", response_model=PlaybackResponse)
+def get_playback(upload_id: str) -> PlaybackResponse:
+    return create_playback_url(upload_id)

@@ -13,6 +13,7 @@ def env_int(name: str, default: int) -> int:
 
 MAX_UPLOAD_SIZE_BYTES = env_int("MAX_UPLOAD_SIZE_BYTES", 500 * 1024 * 1024)
 PRESIGNED_URL_EXPIRES_SECONDS = env_int("PRESIGNED_URL_EXPIRES_SECONDS", 300)
+PLAYBACK_URL_EXPIRES_SECONDS = env_int("PLAYBACK_URL_EXPIRES_SECONDS", 300)
 ALLOWED_CONTENT_TYPES = {
     item.strip().lower()
     for item in os.getenv(
