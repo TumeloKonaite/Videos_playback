@@ -3,7 +3,9 @@
 import json
 import os
 import re
+import secrets
 import time
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -67,16 +69,40 @@ except HTTPError as error:
 bucket_id = bucket["id"]
 
 keys = request("/v1/key?list")
-key = next((item for item in keys if item.get("name") == "beautyvids-development"
-            or item.get("accessKeyId") == key_id), None)
+key = next((item for item in keys if item.get("accessKeyId") == key_id), None)
 if key is None:
-    key = request("/v1/key/import", "POST", {
-        "name": "beautyvids-development",
-        "accessKeyId": key_id,
-        "secretAccessKey": key_secret,
-    })
-elif key.get("accessKeyId") != key_id:
-    raise RuntimeError("Existing beautyvids-development key uses a different access key ID; reset Garage data to recreate it")
+    # Keep pre-existing credentials intact if the canonical development key name
+    # is already bound to another access key ID. Garage requires key names to be
+    # unique, so give this configured key a stable name derived from its ID.
+    key_name = "beautyvids-development"
+    if any(item.get("name") == key_name for item in keys):
+        key_name = f"beautyvids-development-{key_id[-8:].lower()}"
+    try:
+        key = request("/v1/key/import", "POST", {
+            "name": key_name,
+            "accessKeyId": key_id,
+            "secretAccessKey": key_secret,
+        })
+    except HTTPError as error:
+        # Garage permanently reserves used IDs, including IDs of deleted keys.
+        # Replace a tombstoned local ID with a fresh pair and publish it for the
+        # app containers through the shared credentials volume below.
+        if error.code != 409:
+            raise
+        while True:
+            key_id = f"GK{secrets.token_hex(12)}"
+            key_secret = secrets.token_hex(32)
+            key_name = f"beautyvids-development-{key_id[-8:]}"
+            try:
+                key = request("/v1/key/import", "POST", {
+                    "name": key_name,
+                    "accessKeyId": key_id,
+                    "secretAccessKey": key_secret,
+                })
+                break
+            except HTTPError as retry_error:
+                if retry_error.code != 409:
+                    raise
 
 # Grant only object read/write access on this bucket; owner-level/admin
 # permissions are unnecessary for upload URL signing and HEAD verification.
@@ -85,3 +111,13 @@ request("/v1/bucket/allow", "POST", {
     "accessKeyId": key_id,
     "permissions": {"read": True, "write": True, "owner": False},
 })
+
+credentials_dir = Path(os.getenv("GARAGE_CREDENTIALS_DIR", "/credentials"))
+credentials_dir.mkdir(parents=True, exist_ok=True)
+credentials_file = credentials_dir / "credentials.json"
+temporary_file = credentials_dir / "credentials.json.tmp"
+temporary_file.write_text(json.dumps({
+    "access_key_id": key_id,
+    "secret_access_key": key_secret,
+}), encoding="utf-8")
+temporary_file.replace(credentials_file)
