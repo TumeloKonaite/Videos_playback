@@ -9,6 +9,9 @@ services:
       S3_BUCKET: ${S3_BUCKET:-beautyvids}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-524288000}
+      PRESIGNED_URL_EXPIRES_SECONDS: ${PRESIGNED_URL_EXPIRES_SECONDS:-300}
+      ALLOWED_VIDEO_CONTENT_TYPES: ${ALLOWED_VIDEO_CONTENT_TYPES:-video/mp4,video/quicktime,video/webm}
     ports:
       - "${APP_PORT:-8080}:8000"
     depends_on:
@@ -16,6 +19,7 @@ services:
         condition: service_healthy
       garage-init:
         condition: service_completed_successfully
+
 
   postgres:
     image: postgres:16-alpine
