@@ -46,6 +46,20 @@ class UploadRepository:
                 )
             return upload.object_key, upload.original_filename
 
+    def get_published_result(self, upload_id: str) -> dict | None:
+        """Return the prior successful result so duplicate messages are harmless."""
+        with self.session_factory() as session:
+            upload = session.scalar(select(Upload).where(Upload.id == upload_id))
+            if upload is None or upload.processing_status != "published":
+                return None
+            return {
+                "upload_id": upload.id,
+                "status": "published",
+                "bucket": upload.hls_bucket,
+                "prefix": upload.hls_prefix,
+                "master_key": upload.hls_master_key,
+            }
+
     def mark_processing(self, upload_id: str) -> None:
         with self.session_factory.begin() as session:
             session.execute(

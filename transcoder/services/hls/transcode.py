@@ -104,6 +104,9 @@ def _delete_prefix(client, bucket: str, prefix: str) -> None:
 def process_upload(upload_id: str) -> dict:
     repository = UploadRepository()
     with repository.lock_upload(upload_id):
+        published_result = repository.get_published_result(upload_id)
+        if published_result is not None:
+            return published_result
         source_key, original_filename = repository.get_uploaded_source(upload_id)
         source_bucket = _required("SOURCE_BUCKET", os.getenv("S3_BUCKET"))
         output_bucket = _required("OUTPUT_BUCKET", source_bucket)

@@ -1,107 +1,207 @@
 # BeautyVids local development
 
-This Compose setup runs the BeautyVids app container, PostgreSQL, and Garage S3-compatible object storage. PostgreSQL and Garage data live in named Docker volumes and remain available when containers restart.
+BeautyVids accepts direct video uploads to Garage, records upload metadata in PostgreSQL, and automatically queues completed uploads for HLS transcoding through RabbitMQ.
 
-On the first Garage start, Compose assigns its single node to a local `dc1` zone and applies the initial ring layout. The `garage-init` one-shot service then creates the configured bucket (private by default) and a development key with read/write permission for that bucket only. It repeats safely on later starts and leaves an existing layout in place.
+## Prerequisites
 
-## Start
+- Docker Desktop with Docker Compose, or Docker Engine with the Compose plugin
+- A browser for Swagger and RabbitMQ's management page
+- For upload examples from WSL: the video file available under `/mnt/c/...`
 
-From the repository root, run:
+## Start the stack
+
+From the repository root:
 
 ```sh
-docker compose up --build
+cp .env.example .env   # optional: defaults are suitable for local development
+docker compose up --build -d
+docker compose ps
 ```
 
-The app placeholder is available at <http://localhost:8080> by default, PostgreSQL at `localhost:5432`, and Garage's S3 API at <http://localhost:3900>. If port 8080 is in use, set `APP_PORT` in `.env` to another free host port. Stop with Ctrl+C. Use `docker compose down` to remove containers while retaining data. Use `docker compose down -v` only when you intend to delete the local database and object data.
+Wait for PostgreSQL and RabbitMQ to show `healthy`, and for `app`, `transcoder`, `transcoder-worker`, and `outbox-publisher` to show `running`. The API applies its Alembic migrations at startup. The transcoder applies its independent migrations before starting.
 
-## Environment
+| Service | Local address or purpose |
+|---|---|
+| Upload API and Swagger | <http://localhost:8080/docs> |
+| Transcoder API and Swagger | <http://localhost:8001/docs> |
+| RabbitMQ management | <http://localhost:15672> |
+| Garage S3 API | <http://localhost:3900> |
+| PostgreSQL | `localhost:5432` |
 
-Compose reads optional overrides from `.env` in the repository root. Start with `cp .env.example .env`; `.env` is ignored by Git. Defaults in Compose and `.env.example` are for local development only and must not be used as production credentials.
+RabbitMQ's default local login is `beautyvids` / `dev-only-rabbit-password`. Change the password in `.env` for non-local use.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `POSTGRES_DB` | `beautyvids` | PostgreSQL database |
-| `POSTGRES_USER` | `beautyvids` | PostgreSQL user |
-| `POSTGRES_PASSWORD` | `dev-only-db-password` | Local PostgreSQL password |
-| `APP_PORT` | `8080` | Host port for the app container (container port is 8000) |
-| `DATABASE_URL` | derived by Compose | App's PostgreSQL connection string |
-| `S3_ENDPOINT_URL` | `http://garage:3900` | Garage endpoint used by the backend inside Compose |
-| `S3_PUBLIC_ENDPOINT_URL` | `http://localhost:3900` | Garage endpoint embedded in presigned URLs returned to the browser; use a hostname reachable by your browser if accessing from another device |
-| `S3_REGION` | `garage` | S3 signing region |
-| `S3_BUCKET` | `beautyvids` | Local bucket name |
-| `S3_ACCESS_KEY_ID` | `GK000000000000000000000000` | Local Garage access key ID (`GK` plus 24 hexadecimal characters) |
-| `S3_SECRET_ACCESS_KEY` | 64 zeroes | Local Garage secret key (64 hexadecimal characters) |
-| `MAX_UPLOAD_SIZE_BYTES` | `524288000` | Maximum accepted video size (500 MiB) |
-| `PRESIGNED_URL_EXPIRES_SECONDS` | `300` | Lifetime of a presigned upload URL |
-| `ALLOWED_VIDEO_CONTENT_TYPES` | `video/mp4,video/quicktime,video/webm` | Comma-separated allowed video media types |
+Follow service logs with:
 
-The app container receives `DATABASE_URL` and the S3 settings through its environment. Set matching values in `.env` when overriding credentials or the bucket name. Garage's `s3_region` in `garage.toml` must match `S3_REGION` used by the app.
+```sh
+docker compose logs -f app outbox-publisher transcoder-worker
+```
 
-## Request an upload URL
+Press Ctrl+C to stop following logs. To stop the stack while keeping its data:
 
-`POST /uploads` accepts JSON metadata and creates a pending row in PostgreSQL before returning a direct-to-storage upload URL:
+```sh
+docker compose down
+```
+
+The database, RabbitMQ, and Garage use persistent Docker volumes. To delete all local data and start fresh, run `docker compose down -v`; this removes uploaded videos and generated HLS output too.
+
+## Upload and process a video
+
+The upload API is documented in Swagger at <http://localhost:8080/docs>. The workflow has three steps: request an upload URL, PUT the video bytes to that URL, then confirm the upload. Swagger handles the JSON API calls; use `curl` (or another HTTP client that sends a binary PUT) for the file transfer.
+
+### 1. Request an upload URL
+
+In Swagger, expand **POST `/uploads`**, click **Try it out**, and submit metadata such as:
 
 ```json
 {
-  "filename": "my-video.mp4",
+  "filename": "sample-20s.mp4",
   "content_type": "video/mp4",
-  "file_size": 12345678
+  "file_size": 11815175
 }
 ```
 
-The response contains `upload_id`, `url`, `headers`, and `expires_in`. Send a `PUT` to the returned URL with the returned headers and the video bytes. The object key is generated by the server and is not derived from the filename. Unsupported media types return `415`; invalid metadata returns `422`; files over the configured limit return `413`; storage failures return `503`.
+`file_size` is the exact file size in bytes. The response includes an `upload_id`, a presigned `url`, required headers, and `expires_in` (300 seconds by default). Keep the upload ID and full URL. The URL is temporary and its query string must be kept intact.
 
-After Garage accepts the PUT, notify the API so it can verify the object with `HeadObject` and mark the database record as uploaded:
+Supported content types default to `video/mp4`, `video/quicktime`, and `video/webm`. The default maximum file size is 500 MiB.
+
+### 2. PUT the video to Garage
+
+Use the URL and headers from the response. For WSL, update the path to your Windows username and video filename:
 
 ```sh
-curl -X POST http://localhost:8080/uploads/<upload_id>/complete
+FILE="/mnt/c/Users/<windows-user>/Downloads/sample-20s.mp4"
+SIZE=$(wc -c < "$FILE")
+
+curl -i -X PUT 'PASTE_THE_FULL_PRESIGNED_URL_HERE' \
+  -H 'Content-Type: video/mp4' \
+  -H "Content-Length: $SIZE" \
+  --data-binary "@$FILE"
 ```
 
-The API checks the stored object size and content type against the pending record before setting its status to `uploaded` and recording `uploaded_at`. Calling the completion endpoint again for an already uploaded object is safe and returns its current status. A missing object returns `409`; storage verification failures return `503`.
+Keep the presigned URL in single quotes because it contains `&` characters. Send the exact `Content-Type` and `Content-Length` values returned by the API. A successful Garage upload returns `200 OK`.
 
-## Database migrations
+### 3. Complete the upload in Swagger
 
-Apply database schema changes with Alembic from the repository root:
+In Swagger, expand **POST `/uploads/{upload_id}/complete`**, click **Try it out**, paste the `upload_id`, and click **Execute**. The API checks the Garage object’s size and content type. A successful response reports `"status": "uploaded"`.
+
+The completion transaction changes the upload state and adds one `upload.completed` event to PostgreSQL's `upload_outbox`. The outbox publisher sends it to RabbitMQ's durable `video.uploads` queue. The transcoder worker consumes the event and starts HLS processing automatically.
+
+Watch the worker:
+
+```sh
+docker compose logs -f transcoder-worker
+```
+
+On success, the worker logs `status: published` and the HLS `master_key`. The `video_uploads` row will show `processing_status = 'published'`. HLS output is stored in the configured Garage output bucket under `hls/<upload_id>/`. The master playlist key is `hls/<upload_id>/master.m3u8`.
+
+The output bucket is private by default. This backend does not currently provide a playback URL or public playback route; the key identifies the stored playlist for a downstream playback or delivery layer.
+
+## Verify each stage
+
+Use the `upload_id` returned by **POST `/uploads`**.
+
+Check the upload and transcoding state:
+
+```sh
+docker compose exec postgres psql -U beautyvids -d beautyvids \
+  -c "SELECT id, status, uploaded_at, processing_status, hls_bucket, hls_master_key FROM video_uploads WHERE id = '<upload_id>';"
+```
+
+Check that one outbox event was created and RabbitMQ confirmed it:
+
+```sh
+docker compose exec postgres psql -U beautyvids -d beautyvids \
+  -c "SELECT id, upload_id, event_type, created_at, sent_at FROM upload_outbox WHERE upload_id = '<upload_id>';"
+```
+
+A populated `sent_at` means RabbitMQ confirmed delivery. In the management UI, open **Queues and Streams → `video.uploads`**. Messages may already have been consumed and acknowledged by the transcoder worker, so an empty queue can mean processing completed successfully.
+
+## API reference
+
+### Upload API
+
+- `POST /uploads` — create a pending upload and return a Garage presigned PUT URL.
+- `POST /uploads/{upload_id}/complete` — verify the stored object, mark it uploaded, and create its outbox event.
+
+Completion requests are safe to repeat: an already uploaded record does not create another event. Typical errors include `415` for unsupported media type, `413` for a file over the configured limit, `409` when the object is missing or its metadata does not match, and `503` when a dependency is unavailable.
+
+### Transcoder API
+
+Swagger is at <http://localhost:8001/docs>. The manual endpoint remains available:
+
+```sh
+curl -X POST "http://localhost:8001/process/<upload_id>"
+```
+
+It returns the bucket, HLS prefix, and master playlist key. Automatic queue processing is preferred for normal uploads.
+
+## How queue delivery works
+
+The outbox makes upload confirmation and event creation one PostgreSQL transaction. `outbox-publisher` publishes persistent JSON messages with RabbitMQ publisher confirms and marks the outbox row sent only after confirmation. Delivery is at least once: if the publisher crashes after RabbitMQ accepts a message but before the database records `sent_at`, that event can be delivered again.
+
+The transcoder worker acknowledges an event only after processing succeeds. Failed processing is requeued after a short delay. A PostgreSQL advisory lock serializes attempts per upload, and already published uploads return their existing result on redelivery. Consumers should use the AMQP message ID (outbox event ID) or `upload_id` for deduplication.
+
+## Configuration
+
+Compose reads optional overrides from `.env` in the repository root. `.env` is ignored by Git. Defaults are for local development only.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `POSTGRES_DB` | `beautyvids` | PostgreSQL database name |
+| `POSTGRES_USER` | `beautyvids` | PostgreSQL user |
+| `POSTGRES_PASSWORD` | `dev-only-db-password` | Local PostgreSQL password |
+| `DATABASE_URL` | derived by Compose | PostgreSQL connection string shared by the API, publisher, and transcoder |
+| `APP_PORT` | `8080` | Host port for the upload API |
+| `TRANSCODER_PORT` | `8001` | Host port for the transcoder API |
+| `S3_BUCKET` | `beautyvids` | Private Garage source bucket |
+| `OUTPUT_BUCKET` | `S3_BUCKET` | Bucket for generated HLS output |
+| `S3_ENDPOINT_URL` | `http://garage:3900` | Garage endpoint used by containers for S3 requests |
+| `S3_PUBLIC_ENDPOINT_URL` | `http://localhost:3900` | Endpoint embedded in browser-facing presigned URLs; change it when clients cannot reach localhost |
+| `S3_REGION` | `garage` | Garage signing region; keep it consistent with `garage.toml` |
+| `S3_ACCESS_KEY_ID` | local development key | Garage bucket access key |
+| `S3_SECRET_ACCESS_KEY` | local development secret | Garage bucket secret |
+| `MAX_UPLOAD_SIZE_BYTES` | `524288000` | Maximum upload size (500 MiB) |
+| `ALLOWED_VIDEO_CONTENT_TYPES` | `video/mp4,video/quicktime,video/webm` | Comma-separated upload types |
+| `PRESIGNED_URL_EXPIRES_SECONDS` | `300` | Presigned PUT URL lifetime |
+| `RABBITMQ_URL` | derived by Compose | AMQP connection URL used by the publisher and worker |
+| `RABBITMQ_PASSWORD` | `dev-only-rabbit-password` | Local RabbitMQ password |
+| `RABBITMQ_QUEUE` | `video.uploads` | Durable upload-event queue name |
+| `OUTBOX_POLL_SECONDS` | `1` | Publisher idle polling interval |
+| `OUTBOX_RETRY_SECONDS` | `5` | Publisher delay after queue delivery failures |
+| `RABBITMQ_RETRY_SECONDS` | `5` | Worker delay before requeued message is retried |
+| `HLS_SEGMENT_SECONDS` | `4` | HLS segment duration |
+| `FFMPEG_PRESET` | `fast` | FFmpeg encoding preset |
+| `FFMPEG_BINARY` | `ffmpeg` | FFmpeg executable name; can be set in the container environment |
+
+If a custom RabbitMQ password contains URL-reserved characters, URL-encode it when setting `RABBITMQ_URL`.
+
+## Migrations and running services manually
+
+The upload API applies the backend Alembic migration chain at startup. The transcoder applies its independent migration chain at startup, using `transcoder_alembic_version` so its processing schema stays separate from the backend's `alembic_version`.
+
+To apply migrations manually from the repository root:
 
 ```sh
 alembic upgrade head
-```
-
-The `video_uploads` table stores upload metadata and status only. Video bytes are uploaded directly to the private Garage bucket.
-
-## Standalone video transcoding service
-
-The `transcoder` is a separately runnable API and container. It reads uploaded records from the existing `video_uploads` table and updates dedicated processing columns; it does not add routes or code to the upload API. Its independent Alembic history uses `transcoder_alembic_version`, isolating its schema change from the backend migration chain. Before starting it against a database that already has the backend schema, apply its migration:
-
-```sh
 alembic -c transcoder/alembic.ini upgrade head
 ```
 
-Compose builds the FFmpeg-enabled service at <http://localhost:8001>. Run `docker compose up --build` to start it with PostgreSQL and Garage. Invoke processing manually after an upload has completed:
-
-```sh
-curl -X POST http://localhost:8001/process/<upload_id>
-```
-
-A successful response includes `bucket`, `prefix`, and `master_key`; the playback object is `<bucket>/<master_key>`. The master playlist links to rendition playlists and segments within one immutable processing attempt. The database row moves through `processing`, `published`, or `failed`; the HLS location is populated only when output publication and the database commit succeed. Failed attempts clear the playback location and record an error.
-
-The source bucket defaults to `S3_BUCKET`; `OUTPUT_BUCKET` defaults to the same bucket. The service reads `DATABASE_URL`, `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`. Optional controls are `HLS_SEGMENT_SECONDS` (default `4`), `FFMPEG_PRESET` (default `fast`), and `FFMPEG_BINARY` (default `ffmpeg`). Renditions are configured in `transcoder/services/hls/transcode.py` as 480p, 720p, and 1080p.
-
-For local development without Compose, install `requirements-transcoder.txt`, install FFmpeg, apply the independent migration above, and start the API with:
+To start only selected Compose services, include their dependencies or start the full stack first. The standalone transcoder API can be run locally with `requirements-transcoder.txt`, FFmpeg installed, the database and storage environment configured, and:
 
 ```sh
 uvicorn transcoder.app:app --host 0.0.0.0 --port 8001
 ```
 
-## Bucket and credentials
+## Troubleshooting
 
-The initializer uses Garage's admin API to create `S3_BUCKET` as a private bucket and import the configured access key and secret. If Garage has already used that key ID, it creates a fresh local key and shares the selected credentials with the app and transcoder through a private Compose volume. The active key receives only `read` and `write` permission on the bucket, which lets the backend sign `PutObject` uploads and check them with `HeadObject`. Presigned URLs use `S3_PUBLIC_ENDPOINT_URL`, while S3 calls use the internal `S3_ENDPOINT_URL`.
+**`POST /uploads` returns 503:** inspect API and storage setup with `docker compose logs --tail=100 app`. Confirm PostgreSQL is healthy, `garage-init` completed, and the Garage credential volume is mounted.
 
-To create or reset the local bucket and credentials:
+**The Garage PUT fails:** use a fresh URL if it expired, keep the URL intact and quoted, and send the exact content type and length used to create it. The client must be able to reach `S3_PUBLIC_ENDPOINT_URL`.
 
-1. Set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_PUBLIC_ENDPOINT_URL` in `.env`. Keep the public endpoint reachable from the browser (the default works on the same computer).
-2. Run `docker compose up --build`. The app waits for `garage-init` to complete before starting.
+**The upload is `uploaded` but not yet `published`:** inspect `docker compose logs -f outbox-publisher transcoder-worker`. Check that RabbitMQ is healthy and that publisher and worker use the same `RABBITMQ_QUEUE`. Check the outbox row's `sent_at`; a null value means it is still awaiting successful queue delivery.
 
-To reinitialize from scratch, run `docker compose down -v` and then `docker compose up --build`. This deletes the local Garage objects and PostgreSQL data as well as the bucket/key state. If the configured credentials differ from an existing Garage key, the initializer preserves that key and creates a separately named key for the configured access ID.
+**The worker keeps retrying:** inspect its log for the processing or storage error. Failed messages remain available for retry; fix the dependency or input problem before clearing the queue.
 
-Garage's admin API is intentionally not published to the host. The configured admin token and credentials are local development defaults; replace them before any non-local use.
+## Garage bucket initialization
+
+`garage-init` assigns the local Garage node to its initial layout, creates the configured bucket as private, and provisions bucket-scoped credentials. The app and transcoder receive active credentials through a private Docker volume. Garage's admin API is not exposed on the host. Replace local development credentials and the admin token before using this setup outside local development.

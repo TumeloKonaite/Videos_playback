@@ -2,8 +2,8 @@ services:
   app:
     build: .
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}
-      S3_ENDPOINT_URL: http://garage:3900
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://garage:3900}
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:3900}
       S3_REGION: ${S3_REGION:-garage}
       S3_BUCKET: ${S3_BUCKET:-beautyvids}
@@ -13,6 +13,8 @@ services:
       MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-524288000}
       PRESIGNED_URL_EXPIRES_SECONDS: ${PRESIGNED_URL_EXPIRES_SECONDS:-300}
       ALLOWED_VIDEO_CONTENT_TYPES: ${ALLOWED_VIDEO_CONTENT_TYPES:-video/mp4,video/quicktime,video/webm}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://beautyvids:${RABBITMQ_PASSWORD:-dev-only-rabbit-password}@rabbitmq:5672/%2F}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-video.uploads}
     ports:
       - "${APP_PORT:-8080}:8000"
     volumes:
@@ -23,13 +25,28 @@ services:
       garage-init:
         condition: service_completed_successfully
 
+  outbox-publisher:
+    build: .
+    command: ["python", "-m", "backend.services.outbox.publisher"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://beautyvids:${RABBITMQ_PASSWORD:-dev-only-rabbit-password}@rabbitmq:5672/%2F}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-video.uploads}
+      OUTBOX_POLL_SECONDS: ${OUTBOX_POLL_SECONDS:-1}
+      OUTBOX_RETRY_SECONDS: ${OUTBOX_RETRY_SECONDS:-5}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
   transcoder:
     build:
       context: .
       dockerfile: transcoder/docker/Dockerfile
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}
-      S3_ENDPOINT_URL: http://garage:3900
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://garage:3900}
       S3_REGION: ${S3_REGION:-garage}
       S3_BUCKET: ${S3_BUCKET:-beautyvids}
       SOURCE_BUCKET: ${S3_BUCKET:-beautyvids}
@@ -39,6 +56,10 @@ services:
       S3_CREDENTIALS_FILE: /run/garage-credentials/credentials.json
       HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-4}
       FFMPEG_PRESET: ${FFMPEG_PRESET:-fast}
+      FFMPEG_BINARY: ${FFMPEG_BINARY:-ffmpeg}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://beautyvids:${RABBITMQ_PASSWORD:-dev-only-rabbit-password}@rabbitmq:5672/%2F}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-video.uploads}
+      RABBITMQ_RETRY_SECONDS: ${RABBITMQ_RETRY_SECONDS:-5}
     ports:
       - "${TRANSCODER_PORT:-8001}:8001"
     volumes:
@@ -48,6 +69,41 @@ services:
         condition: service_healthy
       garage-init:
         condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+  transcoder-worker:
+    build:
+      context: .
+      dockerfile: transcoder/docker/Dockerfile
+    command: ["python", "-m", "transcoder.worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-beautyvids}:${POSTGRES_PASSWORD:-dev-only-db-password}@postgres:5432/${POSTGRES_DB:-beautyvids}}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://garage:3900}
+      S3_REGION: ${S3_REGION:-garage}
+      S3_BUCKET: ${S3_BUCKET:-beautyvids}
+      SOURCE_BUCKET: ${S3_BUCKET:-beautyvids}
+      OUTPUT_BUCKET: ${OUTPUT_BUCKET:-${S3_BUCKET:-beautyvids}}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-GK000000000000000000000000}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      S3_CREDENTIALS_FILE: /run/garage-credentials/credentials.json
+      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-4}
+      FFMPEG_PRESET: ${FFMPEG_PRESET:-fast}
+      FFMPEG_BINARY: ${FFMPEG_BINARY:-ffmpeg}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://beautyvids:${RABBITMQ_PASSWORD:-dev-only-rabbit-password}@rabbitmq:5672/%2F}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-video.uploads}
+      RABBITMQ_RETRY_SECONDS: ${RABBITMQ_RETRY_SECONDS:-5}
+    volumes:
+      - garage_credentials:/run/garage-credentials:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      transcoder:
+        condition: service_started
 
 
   postgres:
@@ -64,6 +120,20 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 3s
       timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: beautyvids
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-dev-only-rabbit-password}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
       retries: 20
 
   garage:
