@@ -1,5 +1,7 @@
 import os
 import uuid
+import json
+import logging
 from datetime import datetime, timezone
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -8,7 +10,7 @@ from sqlalchemy import select
 
 from backend.api.schema import UploadRequest, UploadResponse, UploadStatusResponse
 from backend.repository.database import SessionLocal
-from backend.repository.models import Upload
+from backend.repository.models import Upload, UploadOutboxEvent
 from backend.services.presigned_url.presigned_url import create_presigned_upload_url
 from backend.storage.client import storage_client
 from backend.settings import (
@@ -16,6 +18,8 @@ from backend.settings import (
     MAX_UPLOAD_SIZE_BYTES,
     PRESIGNED_URL_EXPIRES_SECONDS,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def request_video_upload(request: UploadRequest) -> UploadResponse:
@@ -45,6 +49,7 @@ def request_video_upload(request: UploadRequest) -> UploadResponse:
             session.add(upload)
     except Exception as exc:
         # Do not return a usable URL if the corresponding upload record was not saved.
+        logger.exception("Could not create upload record")
         raise HTTPException(status_code=503, detail="Could not create upload record") from exc
 
     # Return the exact headers included in the signature, along with the URL lifetime.
@@ -101,6 +106,14 @@ def complete_video_upload(upload_id: str) -> UploadStatusResponse:
             if upload.status != "uploaded":
                 upload.status = "uploaded"
                 upload.uploaded_at = uploaded_at
+                session.add(
+                    UploadOutboxEvent(
+                        id=str(uuid.uuid4()),
+                        upload_id=upload.id,
+                        event_type="upload.completed",
+                        payload=json.dumps({"upload_id": upload.id}),
+                    )
+                )
             uploaded_at = upload.uploaded_at or uploaded_at
     except HTTPException:
         raise
