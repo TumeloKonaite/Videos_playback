@@ -1,12 +1,20 @@
 from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 import os
 
 from backend.api.router import router
+from backend.settings import FRONTEND_ORIGINS
 
 app = FastAPI(title="BeautyVids API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=FRONTEND_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Accept", "Content-Type"],
+)
 app.include_router(router)
 
 

@@ -125,6 +125,16 @@ A populated `sent_at` means RabbitMQ confirmed delivery. In the management UI, o
 
 Completion requests are safe to repeat: an already uploaded record does not create another event. Typical errors include `415` for unsupported media type, `413` for a file over the configured limit, `409` when the object is missing or its metadata does not match, and `503` when a dependency is unavailable.
 
+### Discovery API
+
+- `GET /videos` — returns all upload records, newest first, including filename, size, upload status, processing status, and timestamps. Pending and failed records are included so clients can show their current state. Returns `503` if the database cannot be read.
+
+To discover videos:
+
+```sh
+curl -s "http://localhost:8080/videos"
+```
+
 ### Playback API
 
 - `GET /videos/{upload_id}/playback` — returns `{ "upload_id", "url", "expires_in", "content_type" }` for a completed video. Returns `404` when the video does not exist, `409` while upload/transcoding is incomplete or failed, and `503` if Garage cannot serve or sign the playlist. This route is unauthenticated for now; knowing an upload ID grants temporary playback access.
@@ -174,6 +184,7 @@ Compose reads optional overrides from `.env` in the repository root. `.env` is i
 | `S3_SECRET_ACCESS_KEY` | local development secret | Garage bucket secret |
 | `MAX_UPLOAD_SIZE_BYTES` | `524288000` | Maximum upload size (500 MiB) |
 | `ALLOWED_VIDEO_CONTENT_TYPES` | `video/mp4,video/quicktime,video/webm` | Comma-separated upload types |
+| `FRONTEND_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081` | Exact local browser origins allowed to call the API; comma-separated |
 | `PRESIGNED_URL_EXPIRES_SECONDS` | `300` | Presigned PUT URL lifetime |
 | `PLAYBACK_URL_EXPIRES_SECONDS` | `300` | Lifetime for signed playback playlist and segment URLs |
 | `RABBITMQ_URL` | derived by Compose | AMQP connection URL used by the publisher and worker |

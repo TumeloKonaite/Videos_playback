@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import BaseModel, Field
@@ -20,6 +21,22 @@ class UploadStatusResponse(BaseModel):
     upload_id: str
     status: str
     uploaded_at: str | None = None
+
+
+class VideoListItem(BaseModel):
+    upload_id: str
+    filename: str
+    content_type: str
+    file_size: int
+    status: str
+    processing_status: str
+    created_at: datetime
+    uploaded_at: datetime | None = None
+
+
+class VideoListResponse(BaseModel):
+    videos: list[VideoListItem]
+    total: int
 
 
 class PlaybackResponse(BaseModel):
