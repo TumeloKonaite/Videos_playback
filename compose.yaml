@@ -14,6 +14,7 @@ services:
       PRESIGNED_URL_EXPIRES_SECONDS: ${PRESIGNED_URL_EXPIRES_SECONDS:-300}
       PLAYBACK_URL_EXPIRES_SECONDS: ${PLAYBACK_URL_EXPIRES_SECONDS:-300}
       ALLOWED_VIDEO_CONTENT_TYPES: ${ALLOWED_VIDEO_CONTENT_TYPES:-video/mp4,video/quicktime,video/webm}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081,http://127.0.0.1:8081}
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://beautyvids:${RABBITMQ_PASSWORD:-dev-only-rabbit-password}@rabbitmq:5672/%2F}
       RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-video.uploads}
     ports:
