@@ -45,4 +45,30 @@ No user or root crontab was configured, and the inspected systemd timers showed 
 
 ## Deployment status
 
-The dedicated database, RabbitMQ vhost/user, Garage bucket/key, and Docker network have been created without replacing existing service data or configuration. PostgreSQL's host publication is loopback-restricted. Before deployment is considered fully operational, provide a BeautyVids Compose configuration that joins the external `beautyvids_net`, confirm the production credential file contains the real values, and decide whether to restrict Garage's public host port bindings. Backup setup remains deferred.
+The dedicated database, RabbitMQ vhost/user, Garage bucket/key, and Docker network have been created without replacing existing service data or configuration. PostgreSQL's host publication is loopback-restricted. Before deployment is considered fully operational, confirm the production credential file contains the real values and decide whether to restrict Garage's public host port bindings. Backup setup remains deferred.
+
+## Production Compose deployment
+
+Use `compose.production.yaml` for the VPS. It defines only the BeautyVids API, outbox publisher, chunker worker, and transcoder API. All four join the pre-existing external Docker network `beautyvids_net`; PostgreSQL, RabbitMQ, and Garage are addressed as `oxillium-postgres:5432`, `rabbitmq:5672`, and `http://garaged:3900`. The file does not define those shared services, their volumes, or their lifecycle. `docker compose down` for this file removes only the four BeautyVids services.
+
+The VPS credential file at `$HOME/.config/beautyvids/production.env` must include real `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` values and these URLs:
+
+```dotenv
+DATABASE_URL=postgresql://beautyvids_app:<URL-ENCODED-PASSWORD>@oxillium-postgres:5432/beautyvids
+RABBITMQ_URL=amqp://beautyvids_app:<URL-ENCODED-PASSWORD>@rabbitmq:5672/beautyvids
+FRONTEND_ORIGINS=https://<actual-frontend-origin>
+```
+
+URL-encode reserved characters in each password. Preserve the production public endpoint setting `S3_PUBLIC_ENDPOINT_URL=https://s3.softwareverse-api.co.za`; Compose also sets it explicitly. Keep the file mode `0600`, and do not commit it.
+
+From the repository directory on the VPS, validate and start the stack:
+
+```sh
+docker compose --env-file "$HOME/.config/beautyvids/production.env" -f compose.production.yaml config --quiet
+docker compose --env-file "$HOME/.config/beautyvids/production.env" -f compose.production.yaml up --build -d
+docker compose --env-file "$HOME/.config/beautyvids/production.env" -f compose.production.yaml ps
+```
+
+The API is published only on `127.0.0.1:8080` for a host reverse proxy. API and transcoder HTTP health checks probe their OpenAPI endpoints. Long-running publisher and chunker processes use `unless-stopped` restart policies; they do not have reliable HTTP health endpoints. Logs and lifecycle commands should always use the production file and credential env file. For example, `docker compose --env-file "$HOME/.config/beautyvids/production.env" -f compose.production.yaml down` stops only BeautyVids containers.
+
+The chunker is the repository's RabbitMQ consumer for transcoding; it runs the HLS segmentation work in FFmpeg rather than being an additional standalone chunking implementation. It builds the image from the repository root using `transcoder/docker/Dockerfile`, which installs FFmpeg and `requirements-transcoder.txt`. Its command is `python -m transcoder.worker`. It consumes durable queue `video.uploads`, reads and writes bucket `beautyvids` through `http://garaged:3900`, uses `garage` as the S3 region, emits four-second HLS segments, and uses the `fast` FFmpeg preset. It shares the transcoder's database and RabbitMQ URLs from `production.env`.

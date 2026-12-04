@@ -1,0 +1,109 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ${HOME}/.config/beautyvids/production.env
+        required: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in production.env}
+      RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
+      S3_ENDPOINT_URL: http://garaged:3900
+      S3_PUBLIC_ENDPOINT_URL: https://s3.softwareverse-api.co.za
+      S3_REGION: garage
+      S3_BUCKET: beautyvids
+      MAX_UPLOAD_SIZE_BYTES: "524288000"
+      PRESIGNED_URL_EXPIRES_SECONDS: "300"
+      PLAYBACK_URL_EXPIRES_SECONDS: "300"
+      ALLOWED_VIDEO_CONTENT_TYPES: video/mp4,video/quicktime,video/webm
+      RABBITMQ_QUEUE: video.uploads
+    ports:
+      - "127.0.0.1:8080:8000"
+    networks:
+      - beautyvids_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  outbox-publisher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "-m", "backend.services.outbox.publisher"]
+    restart: unless-stopped
+    env_file:
+      - path: ${HOME}/.config/beautyvids/production.env
+        required: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in production.env}
+      RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
+      RABBITMQ_QUEUE: video.uploads
+      OUTBOX_POLL_SECONDS: "1"
+      OUTBOX_RETRY_SECONDS: "5"
+    networks:
+      - beautyvids_net
+
+  chunker:
+    build:
+      context: .
+      dockerfile: transcoder/docker/Dockerfile
+    command: ["python", "-m", "transcoder.worker"]
+    restart: unless-stopped
+    env_file:
+      - path: ${HOME}/.config/beautyvids/production.env
+        required: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in production.env}
+      RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
+      S3_ENDPOINT_URL: http://garaged:3900
+      S3_REGION: garage
+      S3_BUCKET: beautyvids
+      SOURCE_BUCKET: beautyvids
+      OUTPUT_BUCKET: beautyvids
+      RABBITMQ_QUEUE: video.uploads
+      RABBITMQ_RETRY_SECONDS: "5"
+      HLS_SEGMENT_SECONDS: "4"
+      FFMPEG_PRESET: fast
+      FFMPEG_BINARY: ffmpeg
+    networks:
+      - beautyvids_net
+
+  transcoder:
+    build:
+      context: .
+      dockerfile: transcoder/docker/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ${HOME}/.config/beautyvids/production.env
+        required: true
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in production.env}
+      RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
+      S3_ENDPOINT_URL: http://garaged:3900
+      S3_REGION: garage
+      S3_BUCKET: beautyvids
+      SOURCE_BUCKET: beautyvids
+      OUTPUT_BUCKET: beautyvids
+      RABBITMQ_QUEUE: video.uploads
+      RABBITMQ_RETRY_SECONDS: "5"
+      HLS_SEGMENT_SECONDS: "4"
+      FFMPEG_PRESET: fast
+      FFMPEG_BINARY: ffmpeg
+    networks:
+      - beautyvids_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/openapi.json', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  beautyvids_net:
+    name: beautyvids_net
+    external: true
