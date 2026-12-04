@@ -56,10 +56,11 @@ The VPS credential file at `$HOME/.config/beautyvids/production.env` must includ
 ```dotenv
 DATABASE_URL=postgresql+psycopg://beautyvids_app:<URL-ENCODED-PASSWORD>@oxillium-postgres:5432/beautyvids
 RABBITMQ_URL=amqp://beautyvids_app:<URL-ENCODED-PASSWORD>@rabbitmq:5672/beautyvids
+S3_REGION=us-east-1
 FRONTEND_ORIGINS=https://<actual-frontend-origin>
 ```
 
-URL-encode reserved characters in each password. Preserve the production public endpoint setting `S3_PUBLIC_ENDPOINT_URL=https://s3.softwareverse-api.co.za`; Compose also sets it explicitly. Keep the file mode `0600`, and do not commit it.
+Set `S3_REGION` to the `s3_region` value in `/opt/garage/config/garage.toml` on the VPS (currently `us-east-1`). This value must match for presigned URLs to work. URL-encode reserved characters in each password. Preserve the production public endpoint setting `S3_PUBLIC_ENDPOINT_URL=https://s3.softwareverse-api.co.za`; Compose also sets it explicitly. Keep the file mode `0600`, and do not commit it.
 
 From the repository directory on the VPS, validate and start the stack:
 

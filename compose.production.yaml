@@ -12,7 +12,7 @@ services:
       RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
       S3_ENDPOINT_URL: http://garaged:3900
       S3_PUBLIC_ENDPOINT_URL: https://s3.softwareverse-api.co.za
-      S3_REGION: garage
+      S3_REGION: ${S3_REGION:?Set S3_REGION in production.env}
       S3_BUCKET: beautyvids
       MAX_UPLOAD_SIZE_BYTES: "524288000"
       PRESIGNED_URL_EXPIRES_SECONDS: "300"
@@ -61,7 +61,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in production.env}
       RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
       S3_ENDPOINT_URL: http://garaged:3900
-      S3_REGION: garage
+      S3_REGION: ${S3_REGION:?Set S3_REGION in production.env}
       S3_BUCKET: beautyvids
       SOURCE_BUCKET: beautyvids
       OUTPUT_BUCKET: beautyvids
@@ -85,7 +85,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in production.env}
       RABBITMQ_URL: ${RABBITMQ_URL:?Set RABBITMQ_URL in production.env}
       S3_ENDPOINT_URL: http://garaged:3900
-      S3_REGION: garage
+      S3_REGION: ${S3_REGION:?Set S3_REGION in production.env}
       S3_BUCKET: beautyvids
       SOURCE_BUCKET: beautyvids
       OUTPUT_BUCKET: beautyvids
