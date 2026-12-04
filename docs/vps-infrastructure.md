@@ -54,7 +54,7 @@ Use `compose.production.yaml` for the VPS. It defines only the BeautyVids API, o
 The VPS credential file at `$HOME/.config/beautyvids/production.env` must include real `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` values and these URLs:
 
 ```dotenv
-DATABASE_URL=postgresql://beautyvids_app:<URL-ENCODED-PASSWORD>@oxillium-postgres:5432/beautyvids
+DATABASE_URL=postgresql+psycopg://beautyvids_app:<URL-ENCODED-PASSWORD>@oxillium-postgres:5432/beautyvids
 RABBITMQ_URL=amqp://beautyvids_app:<URL-ENCODED-PASSWORD>@rabbitmq:5672/beautyvids
 FRONTEND_ORIGINS=https://<actual-frontend-origin>
 ```
