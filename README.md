@@ -44,6 +44,28 @@ docker compose down
 
 The database, RabbitMQ, and Garage use persistent Docker volumes. To delete all local data and start fresh, run `docker compose down -v`; this removes uploaded videos and generated HLS output too.
 
+## Run the frontend
+
+The frontend lives in `frontend/video-to-playback` and uses Bun. From the repository root, install dependencies and start the development server:
+
+```sh
+cd frontend/video-to-playback
+bun install --frozen-lockfile
+bun run dev
+```
+
+Open <http://localhost:5173> in your browser. The upload UI uses its mock API when `VITE_API_BASE_URL` is unset. To use the local upload API, first start the Docker Compose stack from the repository root, then run the frontend with the same-origin development proxy:
+
+```sh
+VITE_API_BASE_URL=/api bun run dev -- --host 0.0.0.0 --port 8082
+```
+
+Open the address Vite prints (for example, `http://172.30.31.26:8082`). The browser calls `/api/...` on that same origin, and Vite forwards those requests to `http://127.0.0.1:8080`; the browser never connects directly to the API. This avoids API CORS and works when the browser uses a WSL/LAN IP. A refused connection means the API is not listening on port 8080; check `docker compose ps` and `docker compose logs app`.
+
+If the API runs on the Windows host rather than inside WSL, set `VITE_API_PROXY_TARGET` to its reachable host address and port before starting Vite. For example: `VITE_API_PROXY_TARGET="http://$(ip route | awk '/default/ {print $3}'):18080"`.
+
+See [`frontend/video-to-playback/README.md`](frontend/video-to-playback/README.md) for frontend-specific setup details.
+
 ## Upload and process a video
 
 The upload API is documented in Swagger at <http://localhost:8080/docs>. The workflow has three steps: request an upload URL, PUT the video bytes to that URL, then confirm the upload. Swagger handles the JSON API calls; use `curl` (or another HTTP client that sends a binary PUT) for the file transfer.

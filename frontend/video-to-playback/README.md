@@ -26,18 +26,21 @@ If the installer cannot reach GitHub to download the binary, use the npm distrib
 npm install --global bun
 ```
 
-Then, from this directory, install the exact locked dependencies and start the frontend against the local API:
+Then, from this directory, install the exact locked dependencies and start the frontend against the local API through the Vite proxy:
 
 ```sh
 bun install --frozen-lockfile
-VITE_API_BASE_URL=http://localhost:8080 bun run dev
+VITE_API_BASE_URL=/api bun run dev -- --host 0.0.0.0 --port 8082
 ```
 
 The upload UI uses its mock API when `VITE_API_BASE_URL` is unset.
 
-The frontend normally runs at `http://localhost:5173`; if Vite or the preview
-uses port `8081`, configure that actual browser origin in both the backend's
-`FRONTEND_ORIGINS` setting and Garage bucket CORS. See [`docs/garage-cors.md`](docs/garage-cors.md).
+Open the Vite address in the browser. API calls use same-origin `/api/...` URLs
+and Vite forwards them to `http://127.0.0.1:8080` by default, so the browser
+does not need API CORS access. Set `VITE_API_PROXY_TARGET` if the API is hosted
+elsewhere, such as on the Windows host when Vite runs in WSL. For video uploads
+and playback, Garage still needs bucket CORS for the exact frontend origin; see
+[`docs/garage-cors.md`](docs/garage-cors.md).
 
 ## Built with
 

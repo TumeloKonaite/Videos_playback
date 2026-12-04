@@ -74,6 +74,8 @@ def complete_video_upload(upload_id: str) -> UploadStatusResponse:
                     status=upload.status,
                     uploaded_at=upload.uploaded_at.isoformat() if upload.uploaded_at else None,
                 )
+            if upload.status == "failed":
+                raise HTTPException(status_code=409, detail="Failed upload cannot be completed")
             object_key = upload.object_key
             expected_size = upload.size_bytes
             expected_type = upload.content_type
@@ -103,7 +105,9 @@ def complete_video_upload(upload_id: str) -> UploadStatusResponse:
             upload = session.scalar(select(Upload).where(Upload.id == upload_id).with_for_update())
             if upload is None:
                 raise HTTPException(status_code=404, detail="Upload not found")
-            if upload.status != "uploaded":
+            if upload.status == "failed":
+                raise HTTPException(status_code=409, detail="Failed upload cannot be completed")
+            if upload.status == "pending":
                 upload.status = "uploaded"
                 upload.uploaded_at = uploaded_at
                 session.add(
@@ -114,6 +118,8 @@ def complete_video_upload(upload_id: str) -> UploadStatusResponse:
                         payload=json.dumps({"upload_id": upload.id}),
                     )
                 )
+            if upload.status != "uploaded":
+                raise HTTPException(status_code=409, detail="Upload cannot be completed")
             uploaded_at = upload.uploaded_at or uploaded_at
     except HTTPException:
         raise

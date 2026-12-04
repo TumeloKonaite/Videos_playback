@@ -9,7 +9,25 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+const apiProxyTarget =
+  process.env["VITE_API_PROXY_TARGET"]?.trim() || "http://127.0.0.1:8080";
+
 export default defineConfig({
+  vite: {
+    // Keep browser API calls same-origin in local development. This avoids
+    // browser CORS and localhost-versus-WSL/LAN address mismatches; the Vite
+    // process reaches the API directly; VITE_API_PROXY_TARGET can point to a
+    // Windows-hosted API when the frontend runs under WSL.
+    server: {
+      proxy: {
+        "/api": {
+          target: apiProxyTarget,
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/api/, ""),
+        },
+      },
+    },
+  },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
